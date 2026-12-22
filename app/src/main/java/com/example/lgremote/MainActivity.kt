@@ -21,12 +21,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
@@ -36,7 +34,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -65,16 +62,18 @@ import kotlin.math.roundToInt
 
 private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
-// Modern Obsidian + LG Accent Paleti
-private val BgDark = Color(0xFF090B10)
-private val CardDark = Color(0xFF131722)
-private val SurfaceElevated = Color(0xFF1B2130)
-private val BorderSubtle = Color(0xFF262F42)
-private val AccentCrimson = Color(0xFFFF2E55)
-private val AccentCyan = Color(0xFF38BDF8)
+// Modern LG Bordo / Magenta + Saten Grafit Palet
+private val LgMagenta = Color(0xFFE11D48)
+private val LgPinkGlow = Color(0xFFFB7185)
+private val LgBurgundyTop = Color(0xFF3A0D1D)
+private val LgBurgundyDeep = Color(0xFF1A070F)
+private val PadBlack = Color(0xFF06070A)
+private val DeckSurface = Color(0xFF14171F)
+private val ButtonSurface = Color(0xFF1E232F)
+private val ButtonBorder = Color(0xFF2E3648)
 private val AccentGreen = Color(0xFF22C55E)
-private val TextPrimary = Color(0xFFF8FAFC)
-private val TextMuted = Color(0xFF8B98B1)
+private val TextWhite = Color(0xFFF8FAFC)
+private val TextGray = Color(0xFF94A3B8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,33 +81,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = AccentCrimson,
-                    secondary = AccentCyan,
-                    background = BgDark,
-                    surface = CardDark,
-                    onBackground = TextPrimary,
-                    onSurface = TextPrimary
+                    primary = LgMagenta,
+                    secondary = LgPinkGlow,
+                    background = PadBlack,
+                    surface = DeckSurface,
+                    onBackground = TextWhite,
+                    onSurface = TextWhite
                 )
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = BgDark
-                ) {
-                    LgRemoteApp()
+                Surface(modifier = Modifier.fillMaxSize(), color = PadBlack) {
+                    LgModernRemoteApp()
                 }
             }
         }
     }
 }
 
-private enum class RemoteTab(val title: String) {
-    MOUSE("Mouse"),
-    REMOTE("Kumanda"),
-    KEYBOARD("Klavye")
-}
-
 @Composable
-fun LgRemoteApp() {
+fun LgModernRemoteApp() {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -124,16 +114,21 @@ fun LgRemoteApp() {
     var tvIp by remember { mutableStateOf(client.tvIp) }
     var pinCode by remember { mutableStateOf(client.savedPin) }
     var statusText by remember {
-        mutableStateOf(if (client.tvIp.isBlank()) "Bağlanmak için üstteki TV durumuna dokun" else "Hazır • ${client.tvIp}")
+        mutableStateOf(if (client.tvIp.isBlank()) "Bağlanmak için yukarıdan LG Smart TV'ye dokun" else "Bağlı • ${client.tvIp}")
     }
     var isConnected by remember { mutableStateOf(client.tvIp.isNotBlank() && client.savedPin.length == 6) }
-    var showConnectDialog by remember { mutableStateOf(client.tvIp.isBlank()) }
 
-    var selectedTab by remember { mutableStateOf(RemoteTab.MOUSE) }
+    var isMouseMode by remember { mutableStateOf(true) }
+    var isTouchingPad by remember { mutableStateOf(false) }
+    var mouseSensitivity by remember { mutableFloatStateOf(1.6f) }
+
+    var showConnectDialog by remember { mutableStateOf(client.tvIp.isBlank()) }
+    var showNumpadDialog by remember { mutableStateOf(false) }
+    var showKeyboardDialog by remember { mutableStateOf(false) }
     var keyboardText by remember { mutableStateOf("") }
+
     var isListening by remember { mutableStateOf(false) }
     var lastVoiceText by remember { mutableStateOf("") }
-    var mouseSensitivity by remember { mutableFloatStateOf(1.6f) }
 
     // Android 17 yerel ağ izni
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
@@ -152,7 +147,7 @@ fun LgRemoteApp() {
         }
     }
 
-    // Sesli komut kurulumu (GMS'siz Huawei dahil güvenli)
+    // Sesli komut (GMS'siz Huawei dahil güvenli)
     val isSpeechAvailable = remember {
         try { SpeechRecognizer.isRecognitionAvailable(context) } catch (_: Exception) { false }
     }
@@ -164,12 +159,10 @@ fun LgRemoteApp() {
     val fallbackVoiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val spoken = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull().orEmpty()
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
         if (spoken.isNotBlank()) {
             lastVoiceText = spoken
-            handleVoiceCommand(spoken, client, scope, { statusText = it }, { selectedTab = RemoteTab.KEYBOARD })
+            handleVoiceCommand(spoken, client, scope, { statusText = it }, { showKeyboardDialog = true })
         }
     }
 
@@ -177,7 +170,7 @@ fun LgRemoteApp() {
         val listener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 isListening = true
-                statusText = "Dinliyorum..."
+                statusText = "Dinliyorum... Komutunu söyle"
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
@@ -192,7 +185,7 @@ fun LgRemoteApp() {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (spoken.isNotBlank()) {
                     lastVoiceText = spoken
-                    handleVoiceCommand(spoken, client, scope, { statusText = it }, { selectedTab = RemoteTab.KEYBOARD })
+                    handleVoiceCommand(spoken, client, scope, { statusText = it }, { showKeyboardDialog = true })
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {}
@@ -211,7 +204,7 @@ fun LgRemoteApp() {
         if (speechRecognizer != null) {
             try { speechRecognizer.startListening(intent) } catch (_: Exception) { statusText = "Ses başlatılamadı" }
         } else {
-            try { fallbackVoiceLauncher.launch(intent) } catch (_: Exception) { statusText = "Bu cihazda ses tanıma yok" }
+            try { fallbackVoiceLauncher.launch(intent) } catch (_: Exception) { statusText = "Cihazda ses tanıma servisi yok" }
         }
     }
 
@@ -221,7 +214,7 @@ fun LgRemoteApp() {
         if (granted) startVoiceListening() else statusText = "Mikrofon izni gerekli"
     }
 
-    val sendKeyWithHaptic: (LgKey) -> Unit = { key ->
+    val sendKey: (LgKey) -> Unit = { key ->
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         scope.launch {
             val res = client.sendKey(key)
@@ -229,265 +222,520 @@ fun LgRemoteApp() {
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101522), BgDark, BgDark)
-                )
-            )
+            .background(PadBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
+        // 1. ÜST LG BORDO BAŞLIK ŞERİDİ
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(listOf(LgBurgundyTop, LgBurgundyDeep))
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Sol: TV Kapatma Butonu
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, LgMagenta.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch {
+                            val res = client.sendKey(LgKey.POWER)
+                            statusText = if (res.success) "TV kapatılıyor..." else res.message
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⏻", color = LgPinkGlow, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }
+
+            // Orta: "LG Smart TV ▾" Seçici
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .clickable { showConnectDialog = true }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (isConnected) AccentGreen else LgMagenta)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "LG Smart TV",
+                    color = TextWhite,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("▾", color = TextGray, fontSize = 13.sp)
+            }
+
+            // Sağ: Bağlantı / Hız Ayarları
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .clickable { showConnectDialog = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = TextWhite, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        // 2. ORTA SİYAH EKRAN (MOUSE TOUCHPAD veya YÖN TUŞLARI)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(PadBlack)
+        ) {
+            if (isMouseMode) {
+                var accumX by remember { mutableFloatStateOf(0f) }
+                var accumY by remember { mutableFloatStateOf(0f) }
+                var lastSendMs by remember { mutableLongStateOf(0L) }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(mouseSensitivity) {
+                            detectTapGestures(onTap = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch { client.clickMouse() }
+                            })
+                        }
+                        .pointerInput(mouseSensitivity) {
+                            detectDragGestures(
+                                onDragStart = { isTouchingPad = true },
+                                onDragEnd = {
+                                    isTouchingPad = false
+                                    accumX = 0f
+                                    accumY = 0f
+                                },
+                                onDragCancel = {
+                                    isTouchingPad = false
+                                    accumX = 0f
+                                    accumY = 0f
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                accumX += dragAmount.x * mouseSensitivity
+                                accumY += dragAmount.y * mouseSensitivity
+                                val now = System.currentTimeMillis()
+                                if (now - lastSendMs >= 32L) {
+                                    val dx = accumX.roundToInt()
+                                    val dy = accumY.roundToInt()
+                                    if (dx != 0 || dy != 0) {
+                                        scope.launch { client.moveMouse(dx, dy) }
+                                        accumX = 0f
+                                        accumY = 0f
+                                        lastSendMs = now
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Klasik LG Parlayan Pembe-Kırmızı Halka (Modernize edilmiş)
+                    val ringColor by animateColorAsState(
+                        targetValue = if (isTouchingPad) LgPinkGlow else LgMagenta,
+                        label = "ring"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(if (isTouchingPad) 92.dp else 82.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        ringColor.copy(alpha = if (isTouchingPad) 0.22f else 0.08f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .border(
+                                width = if (isTouchingPad) 3.dp else 2.2.dp,
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(LgMagenta, LgPinkGlow, Color.White.copy(alpha = 0.85f), LgMagenta)
+                                ),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isTouchingPad) "•" else "OK",
+                            color = TextWhite.copy(alpha = 0.55f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            } else {
+                // Yön Tuşları (D-Pad) Modu
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(210.dp)
+                            .clip(CircleShape)
+                            .background(DeckSurface)
+                            .border(1.5.dp, LgMagenta.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        IconButton(
+                            onClick = { sendKey(LgKey.UP) },
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(52.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowUp, "Yukarı", tint = TextWhite, modifier = Modifier.size(34.dp)) }
+
+                        IconButton(
+                            onClick = { sendKey(LgKey.DOWN) },
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(52.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowDown, "Aşağı", tint = TextWhite, modifier = Modifier.size(34.dp)) }
+
+                        IconButton(
+                            onClick = { sendKey(LgKey.LEFT) },
+                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(52.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowLeft, "Sol", tint = TextWhite, modifier = Modifier.size(34.dp)) }
+
+                        IconButton(
+                            onClick = { sendKey(LgKey.RIGHT) },
+                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(52.dp)
+                        ) { Icon(Icons.Default.KeyboardArrowRight, "Sağ", tint = TextWhite, modifier = Modifier.size(34.dp)) }
+
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(CircleShape)
+                                .background(ButtonSurface)
+                                .border(2.dp, LgMagenta, CircleShape)
+                                .clickable { sendKey(LgKey.OK) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("OK", color = TextWhite, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        }
+                    }
+                }
+            }
+
+            // Siyah Alanın Üst Bilgi Satırı (Eski uygulamadaki kanal/durum yazısı yeri)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("★", color = if (isConnected) LgPinkGlow else TextGray, fontSize = 14.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (lastVoiceText.isNotBlank() && isListening) "Dinleniyor..." else statusText,
+                    color = TextWhite.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Sağ Alt Hızlı Klavye İkonu (Eski uygulamadaki kamera ikonu yerinde)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ButtonSurface.copy(alpha = 0.9f))
+                    .border(1.dp, ButtonBorder, RoundedCornerShape(12.dp))
+                    .clickable { showKeyboardDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text("⌨ Klavye", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // 3. ALT MODERN KUMANDA PANELİ (Ses - 6'lı Orta Tuşlar - Kanal)
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(DeckSurface)
+                .border(1.dp, ButtonBorder, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. ÜST BAR: Bağlantı Durum Hapı + Ayarlar + Güç Tuşu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                // SOL: Büyük Modern LG Ses Rocker (+ / -)
+                LgGlowRocker(
+                    centerLabel = "SES",
+                    onTopClick = { sendKey(LgKey.VOL_UP) },
+                    onBottomClick = { sendKey(LgKey.VOL_DOWN) },
+                    topContent = { Icon(Icons.Default.Add, "Ses Artır", tint = TextWhite, modifier = Modifier.size(28.dp)) },
+                    bottomContent = { Text("—", color = TextWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+                )
+
+                // ORTA: 2x3 Türkçe Tuş Izgarası
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        LgDeckButton(label = "Ana Menü", onClick = { sendKey(LgKey.HOME) }) {
+                            Icon(Icons.Default.Home, "Ana Menü", tint = TextWhite, modifier = Modifier.size(22.dp))
+                        }
+                        LgDeckButton(label = "Rakamlar", onClick = { showNumpadDialog = true }) {
+                            Text("123", color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        LgDeckButton(label = "Uygulamalar", onClick = { sendKey(LgKey.MY_APPS) }) {
+                            Text("⊞", color = LgPinkGlow, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                        LgDeckButton(label = "Geri", onClick = { sendKey(LgKey.BACK) }) {
+                            Icon(Icons.Default.ArrowBack, "Geri", tint = TextWhite, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        LgDeckButton(label = "Sessiz", onClick = { sendKey(LgKey.MUTE) }) {
+                            Text("🔇", fontSize = 17.sp)
+                        }
+                        LgDeckButton(label = "Hızlı Menü", onClick = { sendKey(LgKey.QUICK_MENU) }) {
+                            Text("☰", color = TextWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // SAĞ: Büyük Modern LG Kanal Rocker (▲ / ▼)
+                LgGlowRocker(
+                    centerLabel = "KNL",
+                    onTopClick = { sendKey(LgKey.CH_UP) },
+                    onBottomClick = { sendKey(LgKey.CH_DOWN) },
+                    topContent = { Icon(Icons.Default.KeyboardArrowUp, "Kanal Artır", tint = TextWhite, modifier = Modifier.size(30.dp)) },
+                    bottomContent = { Icon(Icons.Default.KeyboardArrowDown, "Kanal Azalt", tint = TextWhite, modifier = Modifier.size(30.dp)) }
+                )
+            }
+
+            // 4. EN ALT BAR: Mouse / Yön Geçişi + Sesli Komut (Eski uygulamadaki imleç çubuğu)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(CardDark)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(50))
-                        .clickable { showConnectDialog = true }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (isConnected) AccentGreen else AccentCrimson)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isConnected) "LG Smart TV" else "TV Bağlı Değil",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = statusText,
-                            fontSize = 11.sp,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        Icons.Default.Settings,
-                        contentDescription = "Bağlantı Ayarları",
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(10.dp))
-
-                // Şık Yuvarlak Güç Tuşu
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF2B131B))
-                        .border(1.dp, AccentCrimson.copy(alpha = 0.5f), CircleShape)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ButtonSurface)
+                        .border(1.dp, ButtonBorder, RoundedCornerShape(14.dp))
                         .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch {
-                                val res = client.sendKey(LgKey.POWER)
-                                statusText = if (res.success) "TV kapatılıyor..." else res.message
-                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isMouseMode = !isMouseMode
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("⏻", color = AccentCrimson, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // 2. MODERN HAP SEKME ÇUBUĞU (Segmented Control)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
-                    .background(CardDark)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(50))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                RemoteTab.entries.forEach { tab ->
-                    val active = selectedTab == tab
-                    val bgColor by animateColorAsState(
-                        targetValue = if (active) SurfaceElevated else Color.Transparent,
-                        label = "tabBg"
-                    )
-                    val txtColor by animateColorAsState(
-                        targetValue = if (active) TextPrimary else TextMuted,
-                        label = "tabTxt"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(50))
-                            .background(bgColor)
-                            .then(
-                                if (active) Modifier.border(1.dp, AccentCyan.copy(alpha = 0.35f), RoundedCornerShape(50))
-                                else Modifier
-                            )
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedTab = tab
-                            }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tab.title,
-                            color = txtColor,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            // 3. ANA KONTROL ALANI (Esnek yükseklik)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                contentAlignment = Alignment.Center
-            ) {
-                when (selectedTab) {
-                    RemoteTab.MOUSE -> TouchpadView(
-                        sensitivity = mouseSensitivity,
-                        onSensitivityChange = { mouseSensitivity = it },
-                        onMove = { dx, dy -> scope.launch { client.moveMouse(dx, dy) } },
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch { client.clickMouse() }
-                        },
-                        onKey = sendKeyWithHaptic,
-                        onOpenKeyboard = { selectedTab = RemoteTab.KEYBOARD }
-                    )
-
-                    RemoteTab.REMOTE -> SleekRemoteView(onKey = sendKeyWithHaptic)
-
-                    RemoteTab.KEYBOARD -> SleekKeyboardView(
-                        text = keyboardText,
-                        onTextChange = { keyboardText = it },
-                        onSend = {
-                            val toSend = keyboardText
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch {
-                                val res = client.sendText(toSend)
-                                statusText = if (res.success) "\"$toSend\" TV'ye gönderildi" else res.message
-                            }
-                        },
-                        onKey = sendKeyWithHaptic
-                    )
-                }
-            }
-
-            // 4. ALT SESLİ KOMUT DOCK'U
-            val micBorderColor by animateColorAsState(
-                targetValue = if (isListening) AccentGreen else AccentCrimson.copy(alpha = 0.6f),
-                label = "micBorder"
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(CardDark)
-                    .border(1.dp, micBorderColor, RoundedCornerShape(24.dp))
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) startVoiceListening() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isListening) "Dinliyorum... Konuşun" else "Sesli Komut Ver",
-                        color = if (isListening) AccentGreen else TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = if (lastVoiceText.isBlank()) {
-                            "\"Sesi 5 aç\" • \"YouTube\" • \"Yaz belgesel\""
-                        } else {
-                            "Son: \"$lastVoiceText\""
-                        },
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (isMouseMode) "✛ Yön Tuşları" else "↖ Mouse Modu",
+                        color = TextWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Spacer(Modifier.width(12.dp))
+
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
+                        .weight(1.2f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
                             Brush.horizontalGradient(
-                                if (isListening) listOf(AccentGreen, Color(0xFF16A34A))
-                                else listOf(AccentCrimson, Color(0xFFFF5E7E))
+                                if (isListening) listOf(AccentGreen, Color(0xFF15803D))
+                                else listOf(LgMagenta, Color(0xFFBE123C))
                             )
-                        ),
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) startVoiceListening() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (isListening) "●" else "🎤", fontSize = 18.sp, color = Color.White)
+                    Text(
+                        text = if (isListening) "● Dinliyorum..." else "🎤 Sesli Komut",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
     }
 
-    // TV BAĞLANTI & 6 HANELİ ŞİFRE PENCERESİ
-    if (showConnectDialog) {
+    // 0-9 RAKAMLAR TUŞ TAKIMI PENCERESİ
+    if (showNumpadDialog) {
+        val rows = listOf(
+            listOf("1" to LgKey.NUM_1, "2" to LgKey.NUM_2, "3" to LgKey.NUM_3),
+            listOf("4" to LgKey.NUM_4, "5" to LgKey.NUM_5, "6" to LgKey.NUM_6),
+            listOf("7" to LgKey.NUM_7, "8" to LgKey.NUM_8, "9" to LgKey.NUM_9)
+        )
         AlertDialog(
-            onDismissRequest = { showConnectDialog = false },
-            containerColor = CardDark,
+            onDismissRequest = { showNumpadDialog = false },
+            containerColor = DeckSurface,
             shape = RoundedCornerShape(24.dp),
-            title = {
-                Text("LG TV Bağlantısı", fontWeight = FontWeight.Bold, color = TextPrimary)
+            title = { Text("Rakamlar (0–9)", fontWeight = FontWeight.Bold, color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    rows.forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { (label, key) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(ButtonSurface)
+                                        .border(1.dp, ButtonBorder, CircleShape)
+                                        .clickable { sendKey(key) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(label, color = TextWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(ButtonSurface)
+                                .border(1.dp, ButtonBorder, CircleShape)
+                                .clickable { sendKey(LgKey.BACK) },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Default.ArrowBack, "Geri", tint = TextGray) }
+
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(ButtonSurface)
+                                .border(1.dp, ButtonBorder, CircleShape)
+                                .clickable { sendKey(LgKey.NUM_0) },
+                            contentAlignment = Alignment.Center
+                        ) { Text("0", color = TextWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(LgMagenta)
+                                .clickable { sendKey(LgKey.OK) },
+                            contentAlignment = Alignment.Center
+                        ) { Text("OK", color = Color.White, fontWeight = FontWeight.Bold) }
+                    }
+                }
             },
+            confirmButton = {
+                TextButton(onClick = { showNumpadDialog = false }) { Text("Kapat", color = TextGray) }
+            }
+        )
+    }
+
+    // KLAVYE PENCERESİ (YouTube / Arama için)
+    if (showKeyboardDialog) {
+        AlertDialog(
+            onDismissRequest = { showKeyboardDialog = false },
+            containerColor = DeckSurface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("TV Klavyesi", fontWeight = FontWeight.Bold, color = TextWhite) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Telefon ve TV aynı Wi-Fi'da olmalı. TV IP'sini otomatik ara veya elle yazıp Kod İste'ye bas.",
+                        "YouTube veya TV arama çubuğu açıkken yazıp Gönder'e bas.",
                         fontSize = 12.sp,
-                        color = TextMuted
+                        color = TextGray
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    OutlinedTextField(
+                        value = keyboardText,
+                        onValueChange = { keyboardText = it },
+                        placeholder = { Text("Ne aramak istiyorsun?", color = TextGray) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            scope.launch {
+                                val res = client.sendText(keyboardText)
+                                statusText = if (res.success) "\"$keyboardText\" gönderildi" else res.message
+                            }
+                        })
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val res = client.sendText(keyboardText)
+                                    statusText = if (res.success) "\"$keyboardText\" gönderildi" else res.message
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Send, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gönder")
+                        }
+                        OutlinedButton(onClick = { keyboardText = "" }, shape = RoundedCornerShape(12.dp)) {
+                            Text("Sil")
+                        }
+                        FilledTonalIconButton(onClick = { sendKey(LgKey.OK) }) {
+                            Icon(Icons.Default.Check, "OK", tint = AccentGreen)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showKeyboardDialog = false }) { Text("Kapat", color = TextGray) }
+            }
+        )
+    }
+
+    // TV BAĞLANTI & MOUSE HIZI AYARLARI PENCERESİ
+    if (showConnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showConnectDialog = false },
+            containerColor = DeckSurface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("LG Smart TV Bağlantısı", fontWeight = FontWeight.Bold, color = TextWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = tvIp,
-                            onValueChange = {
-                                tvIp = it
-                                client.tvIp = it
-                            },
+                            onValueChange = { tvIp = it; client.tvIp = it },
                             label = { Text("TV IP (ör. 192.168.1.35)") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -504,28 +752,23 @@ fun LgRemoteApp() {
                                         prefs.edit().putString("tv_ip", found).apply()
                                         statusText = "Bulundu: $found"
                                     } else {
-                                        statusText = "Otomatik bulunamadı, IP'yi elle yazın"
+                                        statusText = "Otomatik bulunamadı, IP'yi elle yaz"
                                     }
                                 }
                             }
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Ara")
-                        }
+                        ) { Icon(Icons.Default.Refresh, "Ara") }
                     }
 
                     OutlinedTextField(
                         value = pinCode,
                         onValueChange = { if (it.length <= 6) pinCode = it },
-                        label = { Text("TV Ekranındaki 6 Haneli Şifre") },
+                        label = { Text("6 Haneli Şifre") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
                                 client.tvIp = tvIp
@@ -535,18 +778,14 @@ fun LgRemoteApp() {
                                     statusText = if (res.success) "TV ekranında 6 haneli şifre çıktı" else res.message
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Kod İste")
-                        }
+                        ) { Text("Kod İste") }
+
                         Button(
                             onClick = {
                                 client.tvIp = tvIp
-                                prefs.edit()
-                                    .putString("tv_ip", tvIp)
-                                    .putString("tv_pin", pinCode)
-                                    .apply()
+                                prefs.edit().putString("tv_ip", tvIp).putString("tv_pin", pinCode).apply()
                                 scope.launch {
                                     val res = client.pairWithPin(pinCode)
                                     isConnected = res.success
@@ -558,441 +797,99 @@ fun LgRemoteApp() {
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Bağlan")
-                        }
+                        ) { Text("Bağlan") }
                     }
 
-                    Text(statusText, fontSize = 11.sp, color = AccentCyan)
+                    // Mouse Hız Ayarı
+                    Column {
+                        Text(
+                            "Mouse Hızı: ${String.format(Locale.US, "%.1f", mouseSensitivity)}x",
+                            fontSize = 12.sp,
+                            color = TextGray
+                        )
+                        Slider(
+                            value = mouseSensitivity,
+                            onValueChange = { mouseSensitivity = it },
+                            valueRange = 0.6f..3.5f
+                        )
+                    }
+                    Text(statusText, fontSize = 11.sp, color = LgPinkGlow)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showConnectDialog = false }) {
-                    Text("Kapat", color = TextMuted)
-                }
+                TextButton(onClick = { showConnectDialog = false }) { Text("Kapat", color = TextGray) }
             }
         )
     }
 }
 
 @Composable
-private fun TouchpadView(
-    sensitivity: Float,
-    onSensitivityChange: (Float) -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onClick: () -> Unit,
-    onKey: (LgKey) -> Unit,
-    onOpenKeyboard: () -> Unit
-) {
-    var accumX by remember { mutableFloatStateOf(0f) }
-    var accumY by remember { mutableFloatStateOf(0f) }
-    var lastSendMs by remember { mutableLongStateOf(0L) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Şık Parlak Kenarlı Cam Touchpad
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(310.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF1D2538), Color(0xFF111622))
-                    )
-                )
-                .border(1.5.dp, BorderSubtle, RoundedCornerShape(28.dp))
-                .pointerInput(sensitivity) {
-                    detectTapGestures(onTap = { onClick() })
-                }
-                .pointerInput(sensitivity) {
-                    detectDragGestures(
-                        onDragEnd = {
-                            accumX = 0f
-                            accumY = 0f
-                        }
-                    ) { change, dragAmount ->
-                        change.consume()
-                        accumX += dragAmount.x * sensitivity
-                        accumY += dragAmount.y * sensitivity
-                        val now = System.currentTimeMillis()
-                        if (now - lastSendMs >= 32L) {
-                            val dx = accumX.roundToInt()
-                            val dy = accumY.roundToInt()
-                            if (dx != 0 || dy != 0) {
-                                onMove(dx, dy)
-                                accumX = 0f
-                                accumY = 0f
-                                lastSendMs = now
-                            }
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(AccentCyan.copy(alpha = 0.25f))
-                        .border(1.dp, AccentCyan.copy(alpha = 0.6f), CircleShape)
-                )
-                Text(
-                    "DOKUNMATİK ALAN",
-                    color = TextMuted.copy(alpha = 0.7f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    "Kaydır: İmleç  •  Dokun: Tıkla",
-                    color = TextMuted.copy(alpha = 0.45f),
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        // Hızlı Kısayol Çubuğu
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.BACK) }) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = TextPrimary)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.HOME) }) {
-                Icon(Icons.Default.Home, contentDescription = "Ana Menü", tint = TextPrimary)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.MY_APPS) }) {
-                Text("Apps", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = onOpenKeyboard) {
-                Text("Klavye", color = AccentCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        // Mouse Hız Ayarı
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(CardDark)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Hız", fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.Medium)
-            Slider(
-                value = sensitivity,
-                onValueChange = onSensitivityChange,
-                valueRange = 0.6f..3.5f,
-                colors = SliderDefaults.colors(
-                    thumbColor = AccentCyan,
-                    activeTrackColor = AccentCyan
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-            )
-            Text(
-                "${String.format(Locale.US, "%.1f", sensitivity)}x",
-                fontSize = 12.sp,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun SleekRemoteView(onKey: (LgKey) -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // BÜYÜK YUVARLAK D-PAD TEKERİ (Magic / Apple TV tarzı)
-        Box(
-            modifier = Modifier
-                .size(216.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(SurfaceElevated, CardDark)
-                    )
-                )
-                .border(1.5.dp, BorderSubtle, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            IconButton(
-                onClick = { onKey(LgKey.UP) },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
-                    .size(52.dp)
-            ) {
-                Icon(Icons.Default.KeyboardArrowUp, "Yukarı", tint = TextPrimary, modifier = Modifier.size(32.dp))
-            }
-            IconButton(
-                onClick = { onKey(LgKey.DOWN) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
-                    .size(52.dp)
-            ) {
-                Icon(Icons.Default.KeyboardArrowDown, "Aşağı", tint = TextPrimary, modifier = Modifier.size(32.dp))
-            }
-            IconButton(
-                onClick = { onKey(LgKey.LEFT) },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 10.dp)
-                    .size(52.dp)
-            ) {
-                Icon(Icons.Default.KeyboardArrowLeft, "Sol", tint = TextPrimary, modifier = Modifier.size(32.dp))
-            }
-            IconButton(
-                onClick = { onKey(LgKey.RIGHT) },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .size(52.dp)
-            ) {
-                Icon(Icons.Default.KeyboardArrowRight, "Sağ", tint = TextPrimary, modifier = Modifier.size(32.dp))
-            }
-
-            // Ortadaki Parlak OK Tuşu
-            Box(
-                modifier = Modifier
-                    .size(78.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF283248), Color(0xFF1A2233))
-                        )
-                    )
-                    .border(1.5.dp, AccentCyan.copy(alpha = 0.5f), CircleShape)
-                    .clickable { onKey(LgKey.OK) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("OK", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            }
-        }
-
-        // DİKEY SES & KANAL ÇUBUKLARI + ORTA KISAYOLLAR
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Ses Rocker
-            VerticalRocker(
-                label = "SES",
-                onUp = { onKey(LgKey.VOL_UP) },
-                onDown = { onKey(LgKey.VOL_DOWN) },
-                topContent = { Icon(Icons.Default.Add, "Ses Artır", tint = TextPrimary) },
-                bottomContent = { Text("—", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-            )
-
-            // Orta 3 Tuş (Geri, Home, Sessiz)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircleMiniButton(onClick = { onKey(LgKey.BACK) }) {
-                        Icon(Icons.Default.ArrowBack, "Geri", tint = TextPrimary, modifier = Modifier.size(20.dp))
-                    }
-                    CircleMiniButton(onClick = { onKey(LgKey.HOME) }) {
-                        Icon(Icons.Default.Home, "Home", tint = TextPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                PillActionButton(
-                    modifier = Modifier.width(120.dp),
-                    onClick = { onKey(LgKey.MUTE) }
-                ) {
-                    Text("Sessiz", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                PillActionButton(
-                    modifier = Modifier.width(120.dp),
-                    onClick = { onKey(LgKey.MY_APPS) }
-                ) {
-                    Text("YouTube / Apps", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            // Kanal Rocker
-            VerticalRocker(
-                label = "KNL",
-                onUp = { onKey(LgKey.CH_UP) },
-                onDown = { onKey(LgKey.CH_DOWN) },
-                topContent = { Icon(Icons.Default.KeyboardArrowUp, "Kanal Artır", tint = TextPrimary) },
-                bottomContent = { Icon(Icons.Default.KeyboardArrowDown, "Kanal Azalt", tint = TextPrimary) }
-            )
-        }
-
-        // Medya Çubuğu
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.REWIND) }) {
-                Text("⏪", fontSize = 15.sp)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.PLAY) }) {
-                Icon(Icons.Default.PlayArrow, "Oynat", tint = TextPrimary)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.PAUSE) }) {
-                Text("⏸", fontSize = 15.sp)
-            }
-            PillActionButton(modifier = Modifier.weight(1f), onClick = { onKey(LgKey.FAST_FORWARD) }) {
-                Text("⏩", fontSize = 15.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SleekKeyboardView(
-    text: String,
-    onTextChange: (String) -> Unit,
-    onSend: () -> Unit,
-    onKey: (LgKey) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(CardDark)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text("TV Klavyesi", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-        Text(
-            "YouTube veya tarayıcıda arama kutusu açıkken buraya yazıp Gönder'e dokun.",
-            fontSize = 12.sp,
-            color = TextMuted
-        )
-        OutlinedTextField(
-            value = text,
-            onValueChange = onTextChange,
-            placeholder = { Text("Ne aramak istiyorsun?", color = TextMuted) },
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() })
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onSend,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("TV'ye Gönder", fontWeight = FontWeight.Bold)
-            }
-            PillActionButton(
-                modifier = Modifier.height(48.dp),
-                onClick = { onTextChange("") }
-            ) {
-                Text("Sil", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp))
-            }
-            PillActionButton(
-                modifier = Modifier.height(48.dp),
-                onClick = { onKey(LgKey.OK) }
-            ) {
-                Icon(Icons.Default.Check, contentDescription = "OK", tint = AccentGreen)
-            }
-        }
-    }
-}
-
-@Composable
-private fun VerticalRocker(
-    label: String,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
+private fun LgGlowRocker(
+    centerLabel: String,
+    onTopClick: () -> Unit,
+    onBottomClick: () -> Unit,
     topContent: @Composable () -> Unit,
     bottomContent: @Composable () -> Unit
 ) {
     Column(
         modifier = Modifier
-            .width(68.dp)
-            .height(156.dp)
-            .clip(RoundedCornerShape(34.dp))
-            .background(CardDark)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(34.dp)),
+            .width(74.dp)
+            .height(198.dp)
+            .clip(RoundedCornerShape(37.dp))
+            .background(Color(0xFF0E1118))
+            .border(1.dp, ButtonBorder, RoundedCornerShape(37.dp))
+            .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clickable { onUp() },
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF282F40), ButtonSurface)))
+                .border(2.dp, LgMagenta.copy(alpha = 0.85f), CircleShape)
+                .clickable { onTopClick() },
             contentAlignment = Alignment.Center
         ) { topContent() }
 
-        Text(label, fontSize = 10.sp, color = TextMuted, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(centerLabel, color = TextGray, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clickable { onDown() },
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF282F40), ButtonSurface)))
+                .border(2.dp, LgMagenta.copy(alpha = 0.85f), CircleShape)
+                .clickable { onBottomClick() },
             contentAlignment = Alignment.Center
         ) { bottomContent() }
     }
 }
 
 @Composable
-private fun CircleMiniButton(
+private fun LgDeckButton(
+    label: String,
     onClick: () -> Unit,
-    content: @Composable () -> Unit
+    icon: @Composable () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .size(54.dp)
-            .clip(CircleShape)
-            .background(CardDark)
-            .border(1.dp, BorderSubtle, CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) { content() }
-}
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF262D3D), ButtonSurface)))
+                .border(1.dp, ButtonBorder, CircleShape)
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center
+        ) { icon() }
 
-@Composable
-private fun PillActionButton(
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(CardDark)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center
-    ) { content() }
+        Text(label, color = TextGray, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
 }
 
 private suspend fun discoverWithMulticastLock(context: Context, client: LgNetCastClient): String? {
