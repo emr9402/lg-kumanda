@@ -1,6 +1,7 @@
 package com.example.lgremote
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -8,6 +9,11 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 
+/**
+ * LG NetCast (2012-2013) ROAP/UDAP protokolü (Port 8080) istemcisi.
+ * Saf Java/Kotlin ağ sınıfları kullanır (Google Play Services gerektirmez);
+ * Android 8 - Android 17 (Samsung One UI 9, Huawei EMUI/HarmonyOS vb.) cihazların tamamında çalışır.
+ */
 enum class LgKey(val code: Int) {
     POWER(1),
     NUM_0(2), NUM_1(3), NUM_2(4), NUM_3(5), NUM_4(6),
@@ -29,14 +35,44 @@ enum class LgKey(val code: Int) {
     STOP(35),
     FAST_FORWARD(36),
     REWIND(37),
+    INPUT(47),
+    CH_LIST(50),
+    DASH(402),
+    PREV_CH(403),
     QUICK_MENU(405),
-    MY_APPS(417)
+    MY_APPS(417);
+
+    companion object {
+        fun forDigit(c: Char): LgKey? = when (c) {
+            '0' -> NUM_0
+            '1' -> NUM_1
+            '2' -> NUM_2
+            '3' -> NUM_3
+            '4' -> NUM_4
+            '5' -> NUM_5
+            '6' -> NUM_6
+            '7' -> NUM_7
+            '8' -> NUM_8
+            '9' -> NUM_9
+            else -> null
+        }
+    }
 }
 
 data class RoapResult(
     val success: Boolean,
     val httpCode: Int = 0,
     val message: String = ""
+)
+
+data class TvChannel(
+    val major: Int,
+    val minor: Int = 0,
+    val name: String,
+    val program: String = "",
+    val sourceIndex: Int = 0,
+    val physicalNum: Int = 0,
+    val chType: String = "DTV"
 )
 
 class LgNetCastClient(
@@ -50,6 +86,9 @@ class LgNetCastClient(
     val isPaired: Boolean
         get() = !sessionId.isNullOrBlank()
 
+    /**
+     * Yerel ağda SSDP (UPnP) yayını ile LG TV'nin IP adresini arar.
+     */
     suspend fun discoverTvIp(timeoutMs: Int = 3000): String? = withContext(Dispatchers.IO) {
         val searchPayload = buildString {
             append("M-SEARCH * HTTP/1.1\r\n")
@@ -90,11 +129,17 @@ class LgNetCastClient(
         }
     }
 
+    /**
+     * 1. Adım: TV ekranında 6 haneli eşleştirme şifresinin çıkmasını ister.
+     */
     suspend fun requestPairingKey(): RoapResult {
         val xml = """<?xml version="1.0" encoding="utf-8"?><auth><type>AuthKeyReq</type></auth>"""
         return postXml("/roap/api/auth", xml, allowAutoReconnect = false)
     }
 
+    /**
+     * 2. Adım: Ekranda görünen 6 haneli şifre ile oturum açar.
+     */
     suspend fun pairWithPin(pin: String): RoapResult {
         val cleanPin = pin.trim()
         savedPin = cleanPin
@@ -107,25 +152,184 @@ class LgNetCastClient(
         return result
     }
 
+    /**
+     * Standart kumanda tuşu gönderir (Ses, Kanal, Yön, OK, Geri, Home, Input, Kanal Listesi, Smart vb.).
+     */
     suspend fun sendKey(key: LgKey): RoapResult {
         val xml = """<?xml version="1.0" encoding="utf-8"?><command><name>HandleKeyInput</name><value>${key.code}</value></command>"""
         return postXml("/roap/api/command", xml)
     }
 
+    /**
+     * Rakam tuşlarını sırayla gönderip kanala geçer.
+     */
+    suspend fun sendChannelDigits(digits: String): RoapResult {
+        var lastResult = RoapResult(false, 0, "Geçersiz kanal")
+        for (ch in digits.trim()) {
+            val key = LgKey.forDigit(ch) ?: continue
+            lastResult = sendKey(key)
+            if (!lastResult.success) return lastResult
+            delay(140)
+        }
+        delay(120)
+        return sendKey(LgKey.OK)
+    }
+
+    /**
+     * TV'den çekilen kanal nesnesiyle doğrudan kanala geçer (desteklenmezse rakam tuşlarına düşer).
+     */
+    suspend fun changeChannel(channel: TvChannel): RoapResult {
+        val xml = buildString {
+            append("""<?xml version="1.0" encoding="utf-8"?>""")
+            append("<command>")
+            append("<name>HandleChannelChange</name>")
+            append("<major>${channel.major}</major>")
+            append("<minor>${channel.minor}</minor>")
+            append("<sourceIndex>${channel.sourceIndex}</sourceIndex>")
+            append("<physicalNum>${channel.physicalNum}</physicalNum>")
+            append("</command>")
+        }
+        val res = postXml("/roap/api/command", xml)
+        return if (res.success) res else sendChannelDigits(channel.major.toString())
+    }
+
+    /**
+     * TV ekranındaki mouse imlecini (dx, dy) kadar hareket ettirir.
+     */
     suspend fun moveMouse(dx: Int, dy: Int): RoapResult {
         val xml = """<?xml version="1.0" encoding="utf-8"?><command><name>HandleTouchMove</name><x>$dx</x><y>$dy</y></command>"""
         return postXml("/roap/api/command", xml)
     }
 
+    /**
+     * TV ekranındaki mouse imlecinin bulunduğu yere tıklar.
+     */
     suspend fun clickMouse(): RoapResult {
         val xml = """<?xml version="1.0" encoding="utf-8"?><command><name>HandleTouchClick</name></command>"""
         return postXml("/roap/api/command", xml)
     }
 
+    /**
+     * Sayfa kaydırma (dokunmatik panel sağ kaydırma şeridi için).
+     */
+    suspend fun scrollWheel(up: Boolean): RoapResult {
+        val dir = if (up) "up" else "down"
+        val xml = """<?xml version="1.0" encoding="utf-8"?><command><name>HandleTouchWheel</name><value>$dir</value></command>"""
+        val res = postXml("/roap/api/command", xml)
+        return if (res.success) res else sendKey(if (up) LgKey.UP else LgKey.DOWN)
+    }
+
+    /**
+     * TV'de açık olan metin alanına (YouTube arama, tarayıcı vb.) yazı gönderir.
+     */
     suspend fun sendText(text: String): RoapResult {
         val safeText = escapeXml(text)
         val xml = """<?xml version="1.0" encoding="utf-8"?><event><name>TextEdited</name><state>EditEnd</state><value>$safeText</value></event>"""
         return postXml("/roap/api/event", xml)
+    }
+
+    /**
+     * TV'nin o anki ekran görüntüsünü JPEG bayt dizisi olarak çeker.
+     * Not: LG, HDMI veya YouTube gibi telif korumalı ekranlarda siyah kare döndürebilir.
+     */
+    suspend fun fetchScreenImage(): ByteArray? = withContext(Dispatchers.IO) {
+        if (tvIp.isBlank() || !isPaired) return@withContext null
+        val bytes = getBytesWithReauth("/roap/api/data?target=screen_image")
+            ?: getBytesWithReauth("/udap/api/data?target=screen_image")
+        if (bytes != null && bytes.size > 512) bytes else null
+    }
+
+    /**
+     * TV'de o an açık olan kanal ve program bilgisini çeker.
+     */
+    suspend fun fetchCurrentChannel(): TvChannel? = withContext(Dispatchers.IO) {
+        if (tvIp.isBlank() || !isPaired) return@withContext null
+        val xml = getTextWithReauth("/roap/api/data?target=cur_channel")
+            ?: getTextWithReauth("/udap/api/data?target=cur_channel")
+            ?: return@withContext null
+        parseChannelBlock(xml)
+    }
+
+    /**
+     * TV'deki gerçek kanal listesini (numara + isim) çeker.
+     */
+    suspend fun fetchChannelList(): List<TvChannel> = withContext(Dispatchers.IO) {
+        if (tvIp.isBlank() || !isPaired) return@withContext emptyList()
+        val xml = getTextWithReauth("/roap/api/data?target=channel_list")
+            ?: getTextWithReauth("/udap/api/data?target=channel_list")
+            ?: return@withContext emptyList()
+        val blocks = Regex("<data>(.*?)</data>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(xml)
+            .mapNotNull { parseChannelBlock(it.groupValues[1]) }
+            .distinctBy { it.major }
+            .sortedBy { it.major }
+            .toList()
+        blocks
+    }
+
+    /**
+     * TV'de o an klavye / yazı yazma ekranının açık olup olmadığını kontrol eder.
+     */
+    suspend fun isKeyboardActive(): Boolean = withContext(Dispatchers.IO) {
+        if (tvIp.isBlank() || !isPaired) return@withContext false
+        val xml = getTextWithReauth("/roap/api/data?target=context_ui")
+            ?: getTextWithReauth("/udap/api/data?target=context_ui")
+            ?: return@withContext false
+        val mode = extractTag(xml, "mode").lowercase()
+        mode.contains("keyboard") || mode.contains("text") || mode.contains("edit")
+    }
+
+    private fun parseChannelBlock(block: String): TvChannel? {
+        val major = extractTag(block, "major").toIntOrNull() ?: return null
+        val minor = extractTag(block, "minor").toIntOrNull() ?: 0
+        val name = unescapeXml(extractTag(block, "chname").ifBlank { "Kanal $major" })
+        val program = unescapeXml(extractTag(block, "progName"))
+        val sourceIndex = extractTag(block, "sourceIndex").toIntOrNull() ?: 0
+        val physicalNum = extractTag(block, "physicalNum").toIntOrNull() ?: 0
+        val chType = extractTag(block, "chtype").ifBlank { "DTV" }.uppercase()
+        return TvChannel(major, minor, name, program, sourceIndex, physicalNum, chType)
+    }
+
+    private fun extractTag(xml: String, tag: String): String {
+        val match = Regex("<$tag>(.*?)</$tag>", RegexOption.DOT_MATCHES_ALL).find(xml)
+        return match?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    }
+
+    private suspend fun getTextWithReauth(endpoint: String): String? {
+        val bytes = getBytesWithReauth(endpoint) ?: return null
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private suspend fun getBytesWithReauth(endpoint: String): ByteArray? {
+        val first = executeGet(endpoint)
+        if (first.first in 200..299) return first.second
+        if (first.first == 401 && savedPin.length == 6) {
+            val reAuth = pairWithPin(savedPin)
+            if (reAuth.success) {
+                val second = executeGet(endpoint)
+                if (second.first in 200..299) return second.second
+            }
+        }
+        return null
+    }
+
+    private fun executeGet(endpoint: String): Pair<Int, ByteArray?> {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("http://${tvIp.trim()}:$port$endpoint")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 3500
+            }
+            val code = connection.responseCode
+            val bytes = if (code in 200..299) connection.inputStream.use { it.readBytes() } else null
+            code to bytes
+        } catch (_: Exception) {
+            0 to null
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private suspend fun postXml(
@@ -184,4 +388,11 @@ class LgNetCastClient(
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
+
+    private fun unescapeXml(input: String): String = input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
 }
